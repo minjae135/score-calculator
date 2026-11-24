@@ -32,7 +32,7 @@ const defaultItems: EvaluationItem[] = [
   { id: '4', name: '수행평가 2', weight: 20, max: 100, score: null },
 ];
 
-type ItemPresetId = 'default' | 'single-exam' | 'arts';
+type ItemPresetId = 'default' | 'single-exam' | 'no-exam' | 'arts';
 
 interface SavedSubject {
   id: string;
@@ -87,6 +87,27 @@ const itemPresets: {
     ],
   },
   {
+    id: 'no-exam',
+    label: '고사 없음',
+    description: '수행 50% + 50%',
+    items: [
+      {
+        id: 'no-exam-task-1',
+        name: '수행평가 1',
+        weight: 50,
+        max: 100,
+        score: null,
+      },
+      {
+        id: 'no-exam-task-2',
+        name: '수행평가 2',
+        weight: 50,
+        max: 100,
+        score: null,
+      },
+    ],
+  },
+  {
     id: 'arts',
     label: '예체능',
     description: '수행 50% + 50%',
@@ -132,7 +153,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isItemPresetId(value: unknown): value is ItemPresetId {
-  return value === 'default' || value === 'single-exam' || value === 'arts';
+  return (
+    value === 'default' ||
+    value === 'single-exam' ||
+    value === 'no-exam' ||
+    value === 'arts'
+  );
 }
 
 function normalizeSavedSubject(value: unknown): SavedSubject | null {
