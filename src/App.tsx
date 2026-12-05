@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import type { ChangeEvent } from 'react';
 import {
   Calculator,
@@ -19,6 +19,8 @@ import {
   AlertTriangle,
   Sparkles,
   ExternalLink,
+  Search,
+  X,
 } from 'lucide-react';
 import type { EvaluationItem, MessagePart, ResultIconName } from './types';
 import { calculate } from './calculator';
@@ -34,10 +36,14 @@ const defaultItems: EvaluationItem[] = [
 ];
 
 type ItemPresetId = 'default' | 'single-exam' | 'no-exam' | 'arts';
+type GradeLevel = 1 | 2 | 3;
+type Semester = 1 | 2;
 
 interface SavedSubject {
   id: string;
   name: string;
+  grade: GradeLevel | null;
+  semester: Semester | null;
   items: EvaluationItem[];
   targetScore: number;
   activeItemPresetId: ItemPresetId;
@@ -162,6 +168,48 @@ function isItemPresetId(value: unknown): value is ItemPresetId {
   );
 }
 
+function parseGradeLevel(value: unknown): GradeLevel | null {
+  return value === 1 || value === 2 || value === 3 ? value : null;
+}
+
+function parseSemester(value: unknown): Semester | null {
+  return value === 1 || value === 2 ? value : null;
+}
+
+function formatSubjectLocation(
+  grade: GradeLevel | null,
+  semester: Semester | null,
+): string {
+  if (grade === null && semester === null) return '미분류';
+  const gradeLabel = grade === null ? '학년 미분류' : `${grade}학년`;
+  const semesterLabel = semester === null ? '학기 미분류' : `${semester}학기`;
+  return `${gradeLabel} · ${semesterLabel}`;
+}
+
+function groupSubjectsByLocation(subjects: SavedSubject[]) {
+  const groups = new Map<string, SavedSubject[]>();
+  subjects.forEach((subject) => {
+    const key = `${subject.grade ?? 'u'}-${subject.semester ?? 'u'}`;
+    groups.set(key, [...(groups.get(key) ?? []), subject]);
+  });
+
+  return [...groups.entries()]
+    .map(([key, groupedSubjects]) => ({
+      key,
+      subjects: groupedSubjects,
+      grade: groupedSubjects[0].grade,
+      semester: groupedSubjects[0].semester,
+      label: formatSubjectLocation(
+        groupedSubjects[0].grade,
+        groupedSubjects[0].semester,
+      ),
+    }))
+    .sort((a, b) => {
+      const gradeOrder = (a.grade ?? 4) - (b.grade ?? 4);
+      return gradeOrder || (a.semester ?? 3) - (b.semester ?? 3);
+    });
+}
+
 function normalizeSavedSubject(value: unknown): SavedSubject | null {
   if (!isRecord(value)) return null;
 
@@ -185,6 +233,8 @@ function normalizeSavedSubject(value: unknown): SavedSubject | null {
   return {
     id: String(value.id ?? Date.now()),
     name: String(value.name ?? '가져온 과목').trim() || '가져온 과목',
+    grade: parseGradeLevel(value.grade),
+    semester: parseSemester(value.semester),
     items,
     targetScore: Number(value.targetScore ?? 90),
     activeItemPresetId: isItemPresetId(value.activeItemPresetId)
@@ -285,6 +335,8 @@ function renderMessagePart(part: MessagePart, index: number) {
 function App() {
   const { theme, toggleTheme } = useTheme();
   const importFileInputRef = useRef<HTMLInputElement>(null);
+  const subjectSearchInputRef = useRef<HTMLInputElement>(null);
+  const manageSubjectsButtonRef = useRef<HTMLButtonElement>(null);
   const [items, setItems] = useState<EvaluationItem[]>(defaultItems);
   const [targetScore, setTargetScore] = useState<number>(90);
   const [activeItemPresetId, setActiveItemPresetId] =
@@ -293,6 +345,15 @@ function App() {
     useState<SavedSubject[]>(loadSavedSubjects);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
   const [subjectName, setSubjectName] = useState<string>('');
+  const [subjectGrade, setSubjectGrade] = useState<GradeLevel | null>(null);
+  const [subjectSemester, setSubjectSemester] = useState<Semester | null>(null);
+  const [isSubjectManagerOpen, setIsSubjectManagerOpen] = useState(false);
+  const [subjectSearch, setSubjectSearch] = useState('');
+  const [gradeFilter, setGradeFilter] = useState('all');
+  const [semesterFilter, setSemesterFilter] = useState('all');
+  const [selectedSubjectIds, setSelectedSubjectIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [pendingImportedSubjects, setPendingImportedSubjects] = useState<
     SavedSubject[] | null
   >(null);
@@ -317,6 +378,45 @@ function App() {
     );
     return empties.length === 1 ? [empties[0].id] : [];
   }, [items]);
+
+  const filteredManageSubjects = useMemo(() => {
+    const normalizedSearch = subjectSearch.trim().toLocaleLowerCase();
+    return savedSubjects.filter((subject) => {
+      const matchesSearch = subject.name
+        .toLocaleLowerCase()
+        .includes(normalizedSearch);
+      const matchesGrade =
+        gradeFilter === 'all' ||
+        (gradeFilter === 'unclassified'
+          ? subject.grade === null
+          : subject.grade === Number(gradeFilter));
+      const matchesSemester =
+        semesterFilter === 'all' ||
+        (semesterFilter === 'unclassified'
+          ? subject.semester === null
+          : subject.semester === Number(semesterFilter));
+      return matchesSearch && matchesGrade && matchesSemester;
+    });
+  }, [savedSubjects, subjectSearch, gradeFilter, semesterFilter]);
+
+  const manageSubjectGroups = useMemo(() => {
+    return groupSubjectsByLocation(filteredManageSubjects);
+  }, [filteredManageSubjects]);
+
+  const savedSubjectGroups = useMemo(
+    () => groupSubjectsByLocation(savedSubjects),
+    [savedSubjects],
+  );
+
+  const allVisibleSubjectsSelected =
+    filteredManageSubjects.length > 0 &&
+    filteredManageSubjects.every((subject) =>
+      selectedSubjectIds.has(subject.id),
+    );
+
+  useEffect(() => {
+    if (isSubjectManagerOpen) subjectSearchInputRef.current?.focus();
+  }, [isSubjectManagerOpen]);
 
   // --- Item CRUD handlers ---
 
@@ -415,6 +515,8 @@ function App() {
     const subjectToSave: SavedSubject = {
       id: selectedSubject?.id ?? Date.now().toString(),
       name: trimmedName,
+      grade: subjectGrade,
+      semester: subjectSemester,
       items,
       targetScore,
       activeItemPresetId,
@@ -435,6 +537,54 @@ function App() {
     setSubjectName('');
   };
 
+  const closeSubjectManager = () => {
+    setIsSubjectManagerOpen(false);
+    setSelectedSubjectIds(new Set());
+    manageSubjectsButtonRef.current?.focus();
+  };
+
+  const toggleVisibleSubjectSelection = () => {
+    setSelectedSubjectIds((current) => {
+      const next = new Set(current);
+      if (allVisibleSubjectsSelected) {
+        filteredManageSubjects.forEach((subject) => next.delete(subject.id));
+      } else {
+        filteredManageSubjects.forEach((subject) => next.add(subject.id));
+      }
+      return next;
+    });
+  };
+
+  const toggleSubjectSelection = (id: string) => {
+    setSelectedSubjectIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const deleteSelectedSubjects = () => {
+    const idsToDelete = new Set(
+      savedSubjects
+        .filter((subject) => selectedSubjectIds.has(subject.id))
+        .map((subject) => subject.id),
+    );
+    if (idsToDelete.size === 0) return;
+    if (!window.confirm(`선택한 ${idsToDelete.size}개 과목을 삭제할까요?`)) return;
+
+    const nextSubjects = savedSubjects.filter(
+      (subject) => !idsToDelete.has(subject.id),
+    );
+    if (idsToDelete.has(selectedSubjectId)) {
+      setSelectedSubjectId('');
+      setSubjectName('');
+    }
+    setSavedSubjects(nextSubjects);
+    setSelectedSubjectIds(new Set());
+    persistSavedSubjects(nextSubjects);
+  };
+
   const applyImportedSubjects = (
     importedSubjects: SavedSubject[],
     mode: 'replace' | 'merge',
@@ -447,6 +597,8 @@ function App() {
     setSavedSubjects(nextSubjects);
     setSelectedSubjectId('');
     setSubjectName('');
+    setSubjectGrade(null);
+    setSubjectSemester(null);
     setPendingImportedSubjects(null);
     setImportNotice(
       `${importedSubjects.length}개 과목을 ${mode === 'replace' ? '불러왔습니다' : '합쳤습니다'}.`,
@@ -512,10 +664,14 @@ function App() {
     const subject = savedSubjects.find((item) => item.id === id);
     if (!subject) {
       setSubjectName('');
+      setSubjectGrade(null);
+      setSubjectSemester(null);
       return;
     }
 
     setSubjectName(subject.name);
+    setSubjectGrade(subject.grade);
+    setSubjectSemester(subject.semester);
     setItems(subject.items);
     setTargetScore(subject.targetScore);
     setActiveItemPresetId(subject.activeItemPresetId);
@@ -612,9 +768,19 @@ function App() {
 
           <form id="calculator-form" onSubmit={(e) => e.preventDefault()}>
             <div className="subject-manager">
-              <div className="subject-manager-label">
-                <BookOpen />
-                <span>과목 저장</span>
+              <div className="subject-manager-heading">
+                <div className="subject-manager-label">
+                  <BookOpen />
+                  <span>과목 저장</span>
+                </div>
+                <button
+                  ref={manageSubjectsButtonRef}
+                  type="button"
+                  className="btn btn-secondary subject-manage-btn"
+                  onClick={() => setIsSubjectManagerOpen(true)}
+                >
+                  <ListTodo /> 과목 관리 ({savedSubjects.length})
+                </button>
               </div>
               <div className="subject-controls">
                 <label className="subject-field">
@@ -624,10 +790,14 @@ function App() {
                     onChange={(e) => loadSubject(e.target.value)}
                   >
                     <option value="">과목 선택</option>
-                    {savedSubjects.map((subject) => (
-                      <option key={subject.id} value={subject.id}>
-                        {subject.name}
-                      </option>
+                    {savedSubjectGroups.map((group) => (
+                      <optgroup key={group.key} label={group.label}>
+                        {group.subjects.map((subject) => (
+                          <option key={subject.id} value={subject.id}>
+                            {subject.name}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </label>
@@ -639,6 +809,41 @@ function App() {
                     placeholder="예) 수학, 체육"
                     onChange={(e) => setSubjectName(e.target.value)}
                   />
+                </label>
+                <label className="subject-field">
+                  <span>학년</span>
+                  <select
+                    value={subjectGrade ?? ''}
+                    onChange={(e) =>
+                      setSubjectGrade(
+                        parseGradeLevel(
+                          e.target.value === '' ? null : Number(e.target.value),
+                        ),
+                      )
+                    }
+                  >
+                    <option value="">미분류</option>
+                    <option value="1">1학년</option>
+                    <option value="2">2학년</option>
+                    <option value="3">3학년</option>
+                  </select>
+                </label>
+                <label className="subject-field">
+                  <span>학기</span>
+                  <select
+                    value={subjectSemester ?? ''}
+                    onChange={(e) =>
+                      setSubjectSemester(
+                        parseSemester(
+                          e.target.value === '' ? null : Number(e.target.value),
+                        ),
+                      )
+                    }
+                  >
+                    <option value="">미분류</option>
+                    <option value="1">1학기</option>
+                    <option value="2">2학기</option>
+                  </select>
                 </label>
                 <div className="subject-actions">
                   <button
@@ -729,6 +934,188 @@ function App() {
                 <p className="subject-import-notice">{importNotice}</p>
               )}
             </div>
+
+            {isSubjectManagerOpen && (
+              <div
+                className="subject-manager-backdrop"
+                tabIndex={-1}
+                onMouseDown={(event) => {
+                  if (event.target === event.currentTarget) closeSubjectManager();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') closeSubjectManager();
+                  if (event.key !== 'Tab') return;
+
+                  const focusableElements =
+                    event.currentTarget.querySelectorAll<HTMLElement>(
+                      'button:not(:disabled), input:not(:disabled), select:not(:disabled)',
+                    );
+                  const firstElement = focusableElements[0];
+                  const lastElement =
+                    focusableElements[focusableElements.length - 1];
+
+                  if (
+                    event.shiftKey &&
+                    firstElement &&
+                    document.activeElement === firstElement
+                  ) {
+                    event.preventDefault();
+                    lastElement?.focus();
+                  } else if (
+                    !event.shiftKey &&
+                    lastElement &&
+                    document.activeElement === lastElement
+                  ) {
+                    event.preventDefault();
+                    firstElement?.focus();
+                  }
+                }}
+              >
+                <section
+                  className="subject-manager-dialog"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="subject-manager-title"
+                >
+                  <header className="subject-dialog-header">
+                    <div>
+                      <h2 id="subject-manager-title">저장 과목 관리</h2>
+                      <p>{savedSubjects.length}개 과목</p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-icon-only subject-dialog-close"
+                      aria-label="과목 관리 닫기"
+                      onClick={closeSubjectManager}
+                    >
+                      <X />
+                    </button>
+                  </header>
+
+                  <div className="subject-manager-filters">
+                    <label className="subject-search-field">
+                      <span>과목 검색</span>
+                      <span className="subject-search-input">
+                        <Search aria-hidden="true" />
+                        <input
+                          ref={subjectSearchInputRef}
+                          type="search"
+                          value={subjectSearch}
+                          placeholder="과목명 검색"
+                          onChange={(event) => setSubjectSearch(event.target.value)}
+                        />
+                      </span>
+                    </label>
+                    <label className="subject-field">
+                      <span>학년 필터</span>
+                      <select
+                        value={gradeFilter}
+                        onChange={(event) => setGradeFilter(event.target.value)}
+                      >
+                        <option value="all">모든 학년</option>
+                        <option value="1">1학년</option>
+                        <option value="2">2학년</option>
+                        <option value="3">3학년</option>
+                        <option value="unclassified">미분류</option>
+                      </select>
+                    </label>
+                    <label className="subject-field">
+                      <span>학기 필터</span>
+                      <select
+                        value={semesterFilter}
+                        onChange={(event) => setSemesterFilter(event.target.value)}
+                      >
+                        <option value="all">모든 학기</option>
+                        <option value="1">1학기</option>
+                        <option value="2">2학기</option>
+                        <option value="unclassified">미분류</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <div className="subject-selection-toolbar">
+                    <label className="subject-select-all">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSubjectsSelected}
+                        disabled={filteredManageSubjects.length === 0}
+                        onChange={toggleVisibleSubjectSelection}
+                      />
+                      <span>현재 결과 전체 선택</span>
+                    </label>
+                    <div className="subject-bulk-actions">
+                      <span>{selectedSubjectIds.size}개 선택</span>
+                      <button
+                        type="button"
+                        className="btn btn-danger subject-bulk-delete-btn"
+                        disabled={selectedSubjectIds.size === 0}
+                        onClick={deleteSelectedSubjects}
+                      >
+                        <Trash2 /> 선택 삭제
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="subject-manager-list">
+                    {manageSubjectGroups.length > 0 ? (
+                      manageSubjectGroups.map((group) => (
+                        <section className="subject-group" key={group.key}>
+                          <h3>
+                            {group.label}
+                            <span>{group.subjects.length}개</span>
+                          </h3>
+                          <ul>
+                            {group.subjects.map((subject) => (
+                              <li className="subject-manage-row" key={subject.id}>
+                                <label className="subject-row-checkbox">
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedSubjectIds.has(subject.id)}
+                                    aria-label={`${subject.name} 선택`}
+                                    onChange={() =>
+                                      toggleSubjectSelection(subject.id)
+                                    }
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  className="subject-load-button"
+                                  onClick={() => {
+                                    loadSubject(subject.id);
+                                    closeSubjectManager();
+                                  }}
+                                >
+                                  <span>{subject.name}</span>
+                                  <small>
+                                    {subject.items.length}개 평가 항목
+                                  </small>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </section>
+                      ))
+                    ) : (
+                      <p className="subject-empty-state">
+                        {savedSubjects.length === 0
+                          ? '저장된 과목이 없습니다.'
+                          : '조건에 맞는 과목이 없습니다.'}
+                      </p>
+                    )}
+                  </div>
+
+                  <footer className="subject-dialog-footer">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={closeSubjectManager}
+                    >
+                      닫기
+                    </button>
+                  </footer>
+                </section>
+              </div>
+            )}
 
             <div className="item-presets">
               <div className="item-presets-label">
