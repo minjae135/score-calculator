@@ -18,6 +18,7 @@ import {
   AlertCircle,
   AlertTriangle,
   Sparkles,
+  ExternalLink,
 } from 'lucide-react';
 import type { EvaluationItem, MessagePart, ResultIconName } from './types';
 import { calculate } from './calculator';
@@ -974,6 +975,16 @@ function App() {
       <footer className="app-footer">
         <p>&copy; 2026 성적 커트라인 시뮬레이터. GitHub Pages 호스팅 지원.</p>
         <p>수행평가와 시험 점수를 자유롭게 입력하고 시뮬레이션하세요.</p>
+        <p>
+          <a
+            className="feedback-link"
+            href="https://forms.gle/Y9tYsbTbeitMrkuX9"
+            target="_blank"
+            rel="noreferrer"
+          >
+            버그·건의 제보 <ExternalLink aria-hidden="true" />
+          </a>
+        </p>
       </footer>
     </>
   );

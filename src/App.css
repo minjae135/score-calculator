@@ -847,3 +847,23 @@
   font-weight: 500;
   margin-bottom: 0.25rem;
 }
+
+.feedback-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+  color: var(--text-main);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.feedback-link:hover,
+.feedback-link:focus-visible {
+  color: var(--border-focus);
+}
+
+.feedback-link svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
