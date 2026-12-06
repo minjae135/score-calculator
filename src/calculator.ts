@@ -275,21 +275,40 @@ export function calculate(
     requiredContrib = 0;
     const emptyWeights = emptyItems.reduce((sum, item) => sum + item.weight, 0);
     maxPossibleScore = securedScore + emptyWeights;
+    const maxPossibleScoreRounded = Math.round(maxPossibleScore);
 
     barSecuredPct = Math.min((securedScore / 100) * 100, 100);
     barRequiredPct = 0;
     barRemainingPct = 100 - barSecuredPct;
 
-    state = 'neutral';
-    title = '입력 대기 중';
-    message = [
-      text('현재 비어있는 항목이 '),
-      strong(`${countEmpty}개`),
-      text(' 있습니다. 역산을 하려면 점수를 모르는 '),
-      strong('단 1개의 항목'),
-      text('만 비워두세요.'),
-    ];
-    iconName = 'help-circle';
+    if (maxPossibleScoreRounded < targetScoreRounded) {
+      const minimumGap = round2(
+        Math.max(0, targetScoreRounded - 0.5 - maxPossibleScore),
+      );
+      state = 'danger';
+      title = '목표 달성 불가능';
+      message = [
+        text('비어 있는 항목 '),
+        strong(`${countEmpty}개`),
+        text('에서 모두 만점을 받아도 최대 '),
+        strong(`${round2(maxPossibleScore)}점`),
+        text(' (반올림: '),
+        strong(`${maxPossibleScoreRounded}점`),
+        text(`)입니다. 목표 점수 ${targetScoreRounded}점에 도달할 수 없습니다. 반올림 기준으로 최소 ${minimumGap}점의 기여도가 더 필요합니다.`),
+      ];
+      iconName = 'alert-triangle';
+    } else {
+      state = 'neutral';
+      title = '입력 대기 중';
+      message = [
+        text('현재 비어있는 항목이 '),
+        strong(`${countEmpty}개`),
+        text(' 있습니다. 역산을 하려면 점수를 모르는 '),
+        strong('단 1개의 항목'),
+        text('만 비워두세요.'),
+      ];
+      iconName = 'help-circle';
+    }
     barRequiredTooltip = '필요한 성적 기여도: 0.00점';
   }
 
