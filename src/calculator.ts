@@ -239,14 +239,27 @@ export function calculate(
       const projectedScore = securedScore + neededContrib;
 
       if (ratio >= 0.9) {
+        const perfectScoreRequired = ratio >= 1 - 1e-9;
         state = 'warning';
         title = '목표 달성 고난도';
         message = [
           text('목표 점수 달성을 위해 '),
           strong(`[${targetItem.name}]`),
-          text(' 항목에서 만점에 가까운 '),
-          strong(`${finalRequiredScore}점`),
-          text(` 이상을 받아야 합니다! (만점: ${targetMax}점 중 약 ${Math.round(ratio * 100)}% 득점 필요. 획득 시 최종 점수 ${round2(projectedScore)}점 → 반올림 ${targetScoreRounded}점)`),
+          text(
+            perfectScoreRequired
+              ? ' 항목에서 반드시 '
+              : ' 항목에서 만점에 가까운 ',
+          ),
+          strong(
+            perfectScoreRequired
+              ? `만점인 ${round2(targetMax)}점`
+              : `${finalRequiredScore}점`,
+          ),
+          text(
+            perfectScoreRequired
+              ? `을 받아야 합니다! (만점: ${targetMax}점. 획득 시 최종 점수 ${round2(projectedScore)}점 → 반올림 ${targetScoreRounded}점)`
+              : ` 이상을 받아야 합니다! (만점: ${targetMax}점 중 약 ${Math.round(ratio * 100)}% 득점 필요. 획득 시 최종 점수 ${round2(projectedScore)}점 → 반올림 ${targetScoreRounded}점)`,
+          ),
         ];
         iconName = 'alert-circle';
       } else {
