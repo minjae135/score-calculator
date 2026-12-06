@@ -1,8 +1,14 @@
 import type { EvaluationItem, CalculationResult, MessagePart } from './types';
 
+const SCORE_EPSILON = 1e-9;
+
 // Round to 2 decimal places
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+function ceilScore(score: number): number {
+  return Math.ceil(score - SCORE_EPSILON);
 }
 
 function text(value: string): MessagePart {
@@ -168,13 +174,20 @@ export function calculate(
     const targetItem = emptyItems[0];
     const targetWeight = targetItem.weight;
     const targetMax = targetItem.max;
+    const maxIntegerScore = Math.floor(targetMax + SCORE_EPSILON);
 
     // Minimum raw score that rounds up to the target
     const effectiveTarget = targetScoreRounded - 0.5;
     const neededContrib = effectiveTarget - securedScore;
 
-    maxPossibleScore = securedScore + targetWeight;
+    maxPossibleScore =
+      securedScore + (maxIntegerScore / targetMax) * targetWeight;
     const maxPossibleScoreRounded = Math.round(maxPossibleScore);
+    const requiredScore =
+      targetWeight > 0
+        ? (neededContrib / targetWeight) * targetMax
+        : Number.POSITIVE_INFINITY;
+    const finalRequiredScore = ceilScore(requiredScore);
 
     if (neededContrib <= 0) {
       // B1: Already achieved target
@@ -198,7 +211,11 @@ export function calculate(
         text('을 받아도 목표 달성이 가능합니다.'),
       ];
       iconName = 'sparkles';
-    } else if (neededContrib > targetWeight) {
+    } else if (
+      neededContrib > targetWeight ||
+      !Number.isFinite(requiredScore) ||
+      finalRequiredScore > maxIntegerScore
+    ) {
       // B2: Impossible to reach target
       requiredContrib = targetWeight;
       barSecuredPct = Math.min((securedScore / 100) * 100, 100);
@@ -209,13 +226,17 @@ export function calculate(
       barRemainingPct = 100 - barSecuredPct - barRequiredPct;
 
       const gap = round2(effectiveTarget - maxPossibleScore);
+      const maximumScoreMessage =
+        maxIntegerScore === targetMax
+          ? `항목에서 만점(기여도 ${targetWeight}점)을 받아도 최종 점수가 최대 `
+          : `항목에서 획득 가능한 최대 정수 점수 ${maxIntegerScore}점(만점 기준 ${targetMax}점)을 받아도 최종 점수가 최대 `;
 
       state = 'danger';
       title = '목표 달성 불가능';
       message = [
         text('아쉽게도 '),
         strong(`[${targetItem.name}]`),
-        text(` 항목에서 만점(기여도 ${targetWeight}점)을 획득해도 최종 점수가 최대 `),
+        text(` ${maximumScoreMessage}`),
         strong(`${round2(maxPossibleScore)}점`),
         text(' (반올림: '),
         strong(`${maxPossibleScoreRounded}점`),
@@ -224,8 +245,6 @@ export function calculate(
       iconName = 'alert-triangle';
     } else {
       // B3: Achievable — calculate required score
-      const requiredScore = (neededContrib / targetWeight) * targetMax;
-      const finalRequiredScore = round2(requiredScore);
       requiredContrib = neededContrib;
 
       barSecuredPct = Math.min((securedScore / 100) * 100, 100);
@@ -235,11 +254,16 @@ export function calculate(
       );
       barRemainingPct = 100 - barSecuredPct - barRequiredPct;
 
-      const ratio = requiredScore / targetMax;
-      const projectedScore = securedScore + neededContrib;
+      const ratio = finalRequiredScore / targetMax;
+      const projectedScore =
+        securedScore + (finalRequiredScore / targetMax) * targetWeight;
 
       if (ratio >= 0.9) {
-        const perfectScoreRequired = ratio >= 1 - 1e-9;
+        const perfectScoreRequired =
+          finalRequiredScore === maxIntegerScore &&
+          maxIntegerScore === targetMax;
+        const highestIntegerScoreRequired =
+          finalRequiredScore === maxIntegerScore;
         state = 'warning';
         title = '목표 달성 고난도';
         message = [
@@ -248,7 +272,9 @@ export function calculate(
           text(
             perfectScoreRequired
               ? ' 항목에서 반드시 '
-              : ' 항목에서 만점에 가까운 ',
+              : highestIntegerScoreRequired
+                ? ' 항목에서 반드시 가능한 최고 정수 점수인 '
+                : ' 항목에서 만점에 가까운 ',
           ),
           strong(
             perfectScoreRequired
@@ -256,8 +282,8 @@ export function calculate(
               : `${finalRequiredScore}점`,
           ),
           text(
-            perfectScoreRequired
-              ? `을 받아야 합니다! (만점: ${targetMax}점. 획득 시 최종 점수 ${round2(projectedScore)}점 → 반올림 ${targetScoreRounded}점)`
+            perfectScoreRequired || highestIntegerScoreRequired
+              ? `을 받아야 합니다! (만점 기준: ${targetMax}점. 획득 시 최종 점수 ${round2(projectedScore)}점 → 반올림 ${targetScoreRounded}점)`
               : ` 이상을 받아야 합니다! (만점: ${targetMax}점 중 약 ${Math.round(ratio * 100)}% 득점 필요. 획득 시 최종 점수 ${round2(projectedScore)}점 → 반올림 ${targetScoreRounded}점)`,
           ),
         ];
@@ -279,14 +305,21 @@ export function calculate(
     // Build required tooltip for Case B
     if (barRequiredPct > 0) {
       const targetItem = emptyItems[0];
-      barRequiredTooltip = `필요한 기여도: ${round2(effectiveTarget - securedScore)}점 (즉, [${targetItem.name}] ${round2(((effectiveTarget - securedScore) / targetItem.weight) * targetItem.max)}점 필요)`;
+      const requiredIntegerScore = ceilScore(
+        ((effectiveTarget - securedScore) / targetItem.weight) * targetItem.max,
+      );
+      barRequiredTooltip = `필요한 기여도: ${round2(effectiveTarget - securedScore)}점 (즉, [${targetItem.name}] ${requiredIntegerScore}점 필요)`;
     } else {
       barRequiredTooltip = '필요한 성적 기여도: 0.00점';
     }
   } else {
     // ===== Case C: Multiple empty items =====
     requiredContrib = 0;
-    const emptyWeights = emptyItems.reduce((sum, item) => sum + item.weight, 0);
+    const emptyWeights = emptyItems.reduce(
+      (sum, item) =>
+        sum + (Math.floor(item.max + SCORE_EPSILON) / item.max) * item.weight,
+      0,
+    );
     maxPossibleScore = securedScore + emptyWeights;
     const maxPossibleScoreRounded = Math.round(maxPossibleScore);
 

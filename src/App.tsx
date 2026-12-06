@@ -155,6 +155,11 @@ function parseNumber(value: string, fallback: number): number {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function normalizeAcquiredScore(score: number, max: number): number {
+  if (max <= 0 || score < 0 || score > max) return score;
+  return Math.min(Math.round(score), Math.floor(max + 1e-9));
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -218,12 +223,17 @@ function normalizeSavedSubject(value: unknown): SavedSubject | null {
     .map((item): EvaluationItem | null => {
       if (!isRecord(item)) return null;
       const score = item.score === null ? null : Number(item.score);
+      const max = Number(item.max ?? 100);
+      const normalizedScore =
+        score !== null && Number.isFinite(score)
+          ? normalizeAcquiredScore(score, max)
+          : null;
       return {
         id: String(item.id ?? Date.now()),
         name: String(item.name ?? '평가 항목'),
         weight: Number(item.weight ?? 0),
-        max: Number(item.max ?? 100),
-        score: score !== null && Number.isFinite(score) ? score : null,
+        max,
+        score: normalizedScore,
       };
     })
     .filter((item): item is EvaluationItem => item !== null);
@@ -443,12 +453,13 @@ function App() {
             };
           }
           case 'score':
+            if (value.trim() === '') return { ...item, score: null };
             return {
               ...item,
-              score:
-                value.trim() === ''
-                  ? null
-                  : parseNumber(value, 0),
+              score: normalizeAcquiredScore(
+                parseNumber(value, 0),
+                item.max,
+              ),
             };
           default:
             return item;
@@ -1189,7 +1200,7 @@ function App() {
                         type="number"
                         className={`item-score${isTarget ? ' empty-highlight' : ''}`}
                         value={item.score ?? ''}
-                        step="0.01"
+                        step="1"
                         placeholder="X (비워둠)"
                         onChange={(e) =>
                           updateItem(item.id, 'score', e.target.value)
