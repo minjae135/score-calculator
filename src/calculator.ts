@@ -327,7 +327,24 @@ export function calculate(
     barRequiredPct = 0;
     barRemainingPct = 100 - barSecuredPct;
 
-    if (maxPossibleScoreRounded < targetScoreRounded) {
+    if (Math.round(securedScore) >= targetScoreRounded) {
+      state = 'success';
+      title = '이미 목표 달성!';
+      message = [
+        text('현재 확보한 점수만으로 '),
+        strong(`${round2(securedScore)}점`),
+        text(' (반올림: '),
+        strong(`${Math.round(securedScore)}점`),
+        text(`)이며 목표 점수(${targetScoreRounded}점)를 달성한 상태입니다.`),
+        br(),
+        text('비어 있는 '),
+        strong(`${countEmpty}개 항목`),
+        text('에서 모두 '),
+        strong('0점'),
+        text('을 받아도 목표 달성이 가능합니다.'),
+      ];
+      iconName = 'sparkles';
+    } else if (maxPossibleScoreRounded < targetScoreRounded) {
       const minimumGap = round2(
         Math.max(0, targetScoreRounded - 0.5 - maxPossibleScore),
       );
