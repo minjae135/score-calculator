@@ -347,6 +347,8 @@ function App() {
   const importFileInputRef = useRef<HTMLInputElement>(null);
   const subjectSearchInputRef = useRef<HTMLInputElement>(null);
   const manageSubjectsButtonRef = useRef<HTMLButtonElement>(null);
+  const lastSelectedSubjectIdRef = useRef<string | null>(null);
+  const shiftSelectionModifierRef = useRef(false);
   const [items, setItems] = useState<EvaluationItem[]>(defaultItems);
   const [targetScore, setTargetScore] = useState<number>(90);
   const [activeItemPresetId, setActiveItemPresetId] =
@@ -358,12 +360,19 @@ function App() {
   const [subjectGrade, setSubjectGrade] = useState<GradeLevel | null>(null);
   const [subjectSemester, setSubjectSemester] = useState<Semester | null>(null);
   const [isSubjectManagerOpen, setIsSubjectManagerOpen] = useState(false);
+  const [isRangeSelectionMode, setIsRangeSelectionMode] = useState(false);
+  const [rangeSelectionStartId, setRangeSelectionStartId] = useState<
+    string | null
+  >(null);
+  const [rangeSelectionStatus, setRangeSelectionStatus] = useState('');
   const [subjectSearch, setSubjectSearch] = useState('');
   const [gradeFilter, setGradeFilter] = useState('all');
   const [semesterFilter, setSemesterFilter] = useState('all');
   const [selectedSubjectIds, setSelectedSubjectIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [bulkGrade, setBulkGrade] = useState('');
+  const [bulkSemester, setBulkSemester] = useState('');
   const [pendingImportedSubjects, setPendingImportedSubjects] = useState<
     SavedSubject[] | null
   >(null);
@@ -427,6 +436,20 @@ function App() {
   useEffect(() => {
     if (isSubjectManagerOpen) subjectSearchInputRef.current?.focus();
   }, [isSubjectManagerOpen]);
+
+  useEffect(() => {
+    if (
+      !isRangeSelectionMode ||
+      !rangeSelectionStartId ||
+      manageSubjectGroups.some((group) =>
+        group.subjects.some((subject) => subject.id === rangeSelectionStartId),
+      )
+    ) {
+      return;
+    }
+    setRangeSelectionStartId(null);
+    setRangeSelectionStatus('시작 과목이 검색 결과에서 제외되었습니다. 시작 과목을 다시 선택하세요.');
+  }, [isRangeSelectionMode, manageSubjectGroups, rangeSelectionStartId]);
 
   // --- Item CRUD handlers ---
 
@@ -548,13 +571,75 @@ function App() {
     setSubjectName('');
   };
 
+  const cancelRangeSelection = () => {
+    setIsRangeSelectionMode(false);
+    setRangeSelectionStartId(null);
+    setRangeSelectionStatus('');
+  };
+
+  const toggleRangeSelectionMode = () => {
+    if (isRangeSelectionMode) {
+      cancelRangeSelection();
+      return;
+    }
+    setIsRangeSelectionMode(true);
+    setRangeSelectionStartId(null);
+    setRangeSelectionStatus('범위의 시작 과목을 체크하세요.');
+  };
+
+  const selectRangeEndpoint = (id: string) => {
+    const visibleIds = manageSubjectGroups.flatMap((group) =>
+      group.subjects.map((subject) => subject.id),
+    );
+    const subject = filteredManageSubjects.find((item) => item.id === id);
+
+    if (!rangeSelectionStartId) {
+      setRangeSelectionStartId(id);
+      setSelectedSubjectIds((current) => new Set(current).add(id));
+      lastSelectedSubjectIdRef.current = id;
+      setRangeSelectionStatus(
+        `시작 과목: ${subject?.name ?? '선택됨'}. 범위의 끝 과목을 체크하세요.`,
+      );
+      return;
+    }
+
+    const startIndex = visibleIds.indexOf(rangeSelectionStartId);
+    const endIndex = visibleIds.indexOf(id);
+    if (startIndex < 0 || endIndex < 0) {
+      setRangeSelectionStartId(id);
+      setSelectedSubjectIds((current) => new Set(current).add(id));
+      lastSelectedSubjectIdRef.current = id;
+      setRangeSelectionStatus(
+        `시작 과목: ${subject?.name ?? '선택됨'}. 범위의 끝 과목을 체크하세요.`,
+      );
+      return;
+    }
+
+    const start = Math.min(startIndex, endIndex);
+    const end = Math.max(startIndex, endIndex);
+    const rangeIds = visibleIds.slice(start, end + 1);
+    setSelectedSubjectIds((current) => {
+      const next = new Set(current);
+      rangeIds.forEach((rangeId) => next.add(rangeId));
+      return next;
+    });
+    lastSelectedSubjectIdRef.current = id;
+    setRangeSelectionStartId(null);
+    setIsRangeSelectionMode(false);
+    setRangeSelectionStatus(`${rangeIds.length}개 과목을 범위 선택했습니다.`);
+  };
+
   const closeSubjectManager = () => {
     setIsSubjectManagerOpen(false);
     setSelectedSubjectIds(new Set());
+    lastSelectedSubjectIdRef.current = null;
+    cancelRangeSelection();
     manageSubjectsButtonRef.current?.focus();
   };
 
   const toggleVisibleSubjectSelection = () => {
+    lastSelectedSubjectIdRef.current = null;
+    cancelRangeSelection();
     setSelectedSubjectIds((current) => {
       const next = new Set(current);
       if (allVisibleSubjectsSelected) {
@@ -566,13 +651,87 @@ function App() {
     });
   };
 
-  const toggleSubjectSelection = (id: string) => {
+  const toggleSubjectGroupSelection = (ids: string[]) => {
+    lastSelectedSubjectIdRef.current = null;
+    cancelRangeSelection();
     setSelectedSubjectIds((current) => {
+      const shouldSelect = !ids.every((id) => current.has(id));
       const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      ids.forEach((id) => {
+        if (shouldSelect) next.add(id);
+        else next.delete(id);
+      });
       return next;
     });
+  };
+
+  const toggleSubjectSelection = (
+    id: string,
+    checked: boolean,
+    extendRange: boolean,
+  ) => {
+    setRangeSelectionStatus('');
+    const visibleIds = manageSubjectGroups.flatMap((group) =>
+      group.subjects.map((subject) => subject.id),
+    );
+    const anchorIndex = visibleIds.indexOf(lastSelectedSubjectIdRef.current ?? '');
+    const targetIndex = visibleIds.indexOf(id);
+
+    setSelectedSubjectIds((current) => {
+      const next = new Set(current);
+      if (extendRange && anchorIndex >= 0 && targetIndex >= 0) {
+        const start = Math.min(anchorIndex, targetIndex);
+        const end = Math.max(anchorIndex, targetIndex);
+        visibleIds.slice(start, end + 1).forEach((rangeId) => {
+          if (checked) next.add(rangeId);
+          else next.delete(rangeId);
+        });
+      } else if (checked) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+    lastSelectedSubjectIdRef.current = id;
+  };
+
+  const reclassifySelectedSubjects = () => {
+    if (selectedSubjectIds.size === 0 || (!bulkGrade && !bulkSemester)) return;
+    cancelRangeSelection();
+
+    const nextSubjects = savedSubjects.map((subject) => {
+      if (!selectedSubjectIds.has(subject.id)) return subject;
+      return {
+        ...subject,
+        grade:
+          bulkGrade === ''
+            ? subject.grade
+            : bulkGrade === 'unclassified'
+              ? null
+              : (Number(bulkGrade) as GradeLevel),
+        semester:
+          bulkSemester === ''
+            ? subject.semester
+            : bulkSemester === 'unclassified'
+              ? null
+              : (Number(bulkSemester) as Semester),
+      };
+    });
+
+    const editedSubject = nextSubjects.find(
+      (subject) => subject.id === selectedSubjectId,
+    );
+    if (editedSubject && selectedSubjectIds.has(editedSubject.id)) {
+      setSubjectGrade(editedSubject.grade);
+      setSubjectSemester(editedSubject.semester);
+    }
+    setSavedSubjects(nextSubjects);
+    persistSavedSubjects(nextSubjects);
+    setSelectedSubjectIds(new Set());
+    lastSelectedSubjectIdRef.current = null;
+    setBulkGrade('');
+    setBulkSemester('');
   };
 
   const deleteSelectedSubjects = () => {
@@ -583,6 +742,7 @@ function App() {
     );
     if (idsToDelete.size === 0) return;
     if (!window.confirm(`선택한 ${idsToDelete.size}개 과목을 삭제할까요?`)) return;
+    cancelRangeSelection();
 
     const nextSubjects = savedSubjects.filter(
       (subject) => !idsToDelete.has(subject.id),
@@ -600,6 +760,8 @@ function App() {
     importedSubjects: SavedSubject[],
     mode: 'replace' | 'merge',
   ) => {
+    cancelRangeSelection();
+    setSelectedSubjectIds(new Set());
     const nextSubjects =
       mode === 'replace'
         ? mergeSavedSubjects([], importedSubjects)
@@ -1055,6 +1217,14 @@ function App() {
                       <span>현재 결과 전체 선택</span>
                     </label>
                     <div className="subject-bulk-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary subject-range-select-btn"
+                        aria-pressed={isRangeSelectionMode}
+                        onClick={toggleRangeSelectionMode}
+                      >
+                        {isRangeSelectionMode ? '범위 선택 취소' : '범위 선택'}
+                      </button>
                       <span>{selectedSubjectIds.size}개 선택</span>
                       <button
                         type="button"
@@ -1067,45 +1237,134 @@ function App() {
                     </div>
                   </div>
 
+                  {rangeSelectionStatus && (
+                    <p
+                      className={`subject-range-selection-status${
+                        isRangeSelectionMode ? ' is-active' : ''
+                      }`}
+                      role="status"
+                      aria-live="polite"
+                    >
+                      {rangeSelectionStatus}
+                    </p>
+                  )}
+
+                  {selectedSubjectIds.size > 0 && (
+                    <div className="subject-reclassify-toolbar">
+                      <label className="subject-field">
+                        <span>학년 재분류</span>
+                        <select
+                          value={bulkGrade}
+                          onChange={(event) => setBulkGrade(event.target.value)}
+                        >
+                          <option value="">변경 안 함</option>
+                          <option value="unclassified">미분류</option>
+                          <option value="1">1학년</option>
+                          <option value="2">2학년</option>
+                          <option value="3">3학년</option>
+                        </select>
+                      </label>
+                      <label className="subject-field">
+                        <span>학기 재분류</span>
+                        <select
+                          value={bulkSemester}
+                          onChange={(event) =>
+                            setBulkSemester(event.target.value)
+                          }
+                        >
+                          <option value="">변경 안 함</option>
+                          <option value="unclassified">미분류</option>
+                          <option value="1">1학기</option>
+                          <option value="2">2학기</option>
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        className="btn btn-secondary subject-reclassify-btn"
+                        disabled={!bulkGrade && !bulkSemester}
+                        onClick={reclassifySelectedSubjects}
+                      >
+                        분류 변경 적용
+                      </button>
+                    </div>
+                  )}
+
                   <div className="subject-manager-list">
                     {manageSubjectGroups.length > 0 ? (
-                      manageSubjectGroups.map((group) => (
-                        <section className="subject-group" key={group.key}>
-                          <h3>
-                            {group.label}
-                            <span>{group.subjects.length}개</span>
-                          </h3>
-                          <ul>
-                            {group.subjects.map((subject) => (
-                              <li className="subject-manage-row" key={subject.id}>
-                                <label className="subject-row-checkbox">
-                                  <input
-                                    type="checkbox"
-                                    checked={selectedSubjectIds.has(subject.id)}
-                                    aria-label={`${subject.name} 선택`}
-                                    onChange={() =>
-                                      toggleSubjectSelection(subject.id)
-                                    }
-                                  />
-                                </label>
-                                <button
-                                  type="button"
-                                  className="subject-load-button"
-                                  onClick={() => {
-                                    loadSubject(subject.id);
-                                    closeSubjectManager();
-                                  }}
-                                >
-                                  <span>{subject.name}</span>
-                                  <small>
-                                    {subject.items.length}개 평가 항목
-                                  </small>
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        </section>
-                      ))
+                      manageSubjectGroups.map((group) => {
+                        const groupSubjectIds = group.subjects.map(
+                          (subject) => subject.id,
+                        );
+                        const allGroupSubjectsSelected =
+                          groupSubjectIds.length > 0 &&
+                          groupSubjectIds.every((id) =>
+                            selectedSubjectIds.has(id),
+                          );
+
+                        return (
+                          <section className="subject-group" key={group.key}>
+                            <div className="subject-group-header">
+                              <h3>
+                                {group.label}
+                                <span>{group.subjects.length}개</span>
+                              </h3>
+                              <label className="subject-group-select-all">
+                                <input
+                                  type="checkbox"
+                                  checked={allGroupSubjectsSelected}
+                                  aria-label={`${group.label} 과목 전체 선택`}
+                                  onChange={() =>
+                                    toggleSubjectGroupSelection(groupSubjectIds)
+                                  }
+                                />
+                                분류 범위 전체 선택
+                              </label>
+                            </div>
+                            <ul>
+                              {group.subjects.map((subject) => (
+                                <li className="subject-manage-row" key={subject.id}>
+                                  <label className="subject-row-checkbox">
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedSubjectIds.has(subject.id)}
+                                      aria-label={`${subject.name} 선택`}
+                                      onClick={(event) => {
+                                        shiftSelectionModifierRef.current =
+                                          event.shiftKey;
+                                      }}
+                                      onChange={(event) => {
+                                        if (isRangeSelectionMode) {
+                                          selectRangeEndpoint(subject.id);
+                                        } else {
+                                          toggleSubjectSelection(
+                                            subject.id,
+                                            event.currentTarget.checked,
+                                            shiftSelectionModifierRef.current,
+                                          );
+                                        }
+                                        shiftSelectionModifierRef.current = false;
+                                      }}
+                                    />
+                                  </label>
+                                  <button
+                                    type="button"
+                                    className="subject-load-button"
+                                    onClick={() => {
+                                      loadSubject(subject.id);
+                                      closeSubjectManager();
+                                    }}
+                                  >
+                                    <span>{subject.name}</span>
+                                    <small>
+                                      {subject.items.length}개 평가 항목
+                                    </small>
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        );
+                      })
                     ) : (
                       <p className="subject-empty-state">
                         {savedSubjects.length === 0
